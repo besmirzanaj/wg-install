@@ -195,7 +195,7 @@ generate_keypair() {
     echo "$privkey $pubkey"
 }
 
-# write_client_config <name> <private key> <address> <mask> <dns> <server public key> <endpoint>
+# write_client_config <name> <private key> <address> <mask> <dns> <server public key> <endpoint> <preshared key>
 write_client_config() {
     local client_config="$HOME/$1-wg0.conf"
     echo "[Interface]
@@ -204,6 +204,7 @@ Address = $3/$4
 DNS = $5
 [Peer]
 PublicKey = $6
+PresharedKey = $8
 AllowedIPs = 0.0.0.0/0, ::/0
 Endpoint = $7
 PersistentKeepalive = 25" > "$client_config"
@@ -256,7 +257,7 @@ configure_firewall() {
 
 install_server() {
     local subnet_prefix subnet_mask gateway_address client_address
-    local keys server_privkey server_pubkey client_privkey client_pubkey
+    local keys server_privkey server_pubkey client_privkey client_pubkey client_psk
 
     ### Install server and add default client
     PRIVATE_SUBNET="${PRIVATE_SUBNET:-10.9.0.0/24}"
@@ -278,6 +279,7 @@ install_server() {
     read -r server_privkey server_pubkey <<< "$keys"
     keys=$(generate_keypair)
     read -r client_privkey client_pubkey <<< "$keys"
+    client_psk=$(wg genpsk)
 
     # build the config in a temp file, so a failed run never leaves a
     # half written $WG_CONFIG behind that looks like an installed server
@@ -295,6 +297,7 @@ PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACC
 # client
 [Peer]
 PublicKey = $client_pubkey
+PresharedKey = $client_psk
 AllowedIPs = $client_address/32" > "$TMP_CONFIG"
 
     enable_ip_forwarding
@@ -303,7 +306,7 @@ AllowedIPs = $client_address/32" > "$TMP_CONFIG"
     chmod 600 "$TMP_CONFIG"
     mv -f "$TMP_CONFIG" "$WG_CONFIG"
 
-    write_client_config client "$client_privkey" "$client_address" "$subnet_mask" "$CLIENT_DNS" "$server_pubkey" "$SERVER_HOST:$SERVER_PORT"
+    write_client_config client "$client_privkey" "$client_address" "$subnet_mask" "$CLIENT_DNS" "$server_pubkey" "$SERVER_HOST:$SERVER_PORT" "$client_psk"
 
     systemctl enable --now wg-quick@wg0.service \
         || die "Could not start wireguard, check 'journalctl -u wg-quick@wg0'. Run wg-remove.sh before trying again"
@@ -320,7 +323,7 @@ AllowedIPs = $client_address/32" > "$TMP_CONFIG"
 add_client() {
     local client_name="${1:-}"
     local private_subnet server_endpoint server_pubkey client_dns extra
-    local subnet_prefix subnet_mask last_ip client_address keys client_privkey client_pubkey
+    local subnet_prefix subnet_mask last_ip client_address keys client_privkey client_pubkey client_psk
 
     ### Server is installed, add a new client
     require_cmd wg
@@ -352,6 +355,7 @@ add_client() {
 
     keys=$(generate_keypair)
     read -r client_privkey client_pubkey <<< "$keys"
+    client_psk=$(wg genpsk)
 
     cp -p -- "$WG_CONFIG" "$WG_CONFIG.bak"
     TMP_CONFIG=$(mktemp "$WG_CONFIG.XXXXXX")
@@ -359,15 +363,21 @@ add_client() {
     echo "# $client_name
 [Peer]
 PublicKey = $client_pubkey
+PresharedKey = $client_psk
 AllowedIPs = $client_address/32" >> "$TMP_CONFIG"
     chmod 600 "$TMP_CONFIG"
     mv -f "$TMP_CONFIG" "$WG_CONFIG"
 
-    write_client_config "$client_name" "$client_privkey" "$client_address" "$subnet_mask" "$client_dns" "$server_pubkey" "$server_endpoint"
+    write_client_config "$client_name" "$client_privkey" "$client_address" "$subnet_mask" "$client_dns" "$server_pubkey" "$server_endpoint" "$client_psk"
     show_qr "$HOME/$client_name-wg0.conf"
 
     if wg show wg0 > /dev/null 2>&1; then
-        wg set wg0 peer "$client_pubkey" allowed-ips "$client_address/32"
+        # wg only reads the key from a file. Keep it in $WG_DIR, as the AppArmor
+        # profile for wg grants access there. The EXIT trap removes it on errors.
+        TMP_CONFIG=$(mktemp "$WG_DIR/psk.XXXXXX")
+        printf '%s\n' "$client_psk" > "$TMP_CONFIG"
+        wg set wg0 peer "$client_pubkey" preshared-key "$TMP_CONFIG" allowed-ips "$client_address/32"
+        rm -f -- "$TMP_CONFIG"
     else
         warn "wg0 is not running, the new client will be active once it is started"
     fi
