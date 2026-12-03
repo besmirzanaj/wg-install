@@ -372,8 +372,12 @@ AllowedIPs = $client_address/32" >> "$TMP_CONFIG"
     show_qr "$HOME/$client_name-wg0.conf"
 
     if wg show wg0 > /dev/null 2>&1; then
-        # wg only reads the key from a file, which also keeps it out of "ps"
-        wg set wg0 peer "$client_pubkey" preshared-key <(printf '%s\n' "$client_psk") allowed-ips "$client_address/32"
+        # wg only reads the key from a file. Keep it in $WG_DIR, as the AppArmor
+        # profile for wg grants access there. The EXIT trap removes it on errors.
+        TMP_CONFIG=$(mktemp "$WG_DIR/psk.XXXXXX")
+        printf '%s\n' "$client_psk" > "$TMP_CONFIG"
+        wg set wg0 peer "$client_pubkey" preshared-key "$TMP_CONFIG" allowed-ips "$client_address/32"
+        rm -f -- "$TMP_CONFIG"
     else
         warn "wg0 is not running, the new client will be active once it is started"
     fi

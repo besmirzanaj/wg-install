@@ -80,8 +80,9 @@ on top of the public key exchange, see [this post](https://lists.zx2c4.com/piper
 
 Clients created before this was added have no pre-shared key, and running the script again does not add one to them.
 
-The client config holds the pre-shared key and the private key, so move it over a channel you trust, e.g. by scanning
-the QR code from your own screen.
+The client config and its QR code hold both the pre-shared key and the private key. Showing either one over SSH sends
+the keys through that session, so someone who records it and can later break its key exchange gets them. To protect
+against that, move the config offline, e.g. on removable media, or over a channel that would survive such a break.
 
 ### Client config on Linux or Windows
 
