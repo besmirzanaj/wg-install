@@ -73,6 +73,16 @@ bash wg-install.sh laptop
 Client names can contain letters, digits, `_` and `-`. An existing client config is never overwritten, and a copy of the
 server config is kept at `/etc/wireguard/wg0.conf.bak` before a client is added.
 
+### Pre-shared keys
+
+Each new client gets its own `PresharedKey`, written to both the server and the client config. It adds a symmetric key
+on top of the public key exchange, see [this post](https://lists.zx2c4.com/pipermail/wireguard/2026-December/009817.html).
+
+Clients created before this was added have no pre-shared key, and running the script again does not add one to them.
+
+The client config holds the pre-shared key and the private key, so move it over a channel you trust, e.g. by scanning
+the QR code from your own screen.
+
 ### Client config on Linux or Windows
 
 Copy the newly generated configuration files under `$HOME`, e.g.: `/root/client-wg0.conf` from the wireguard server to your local PC
